@@ -218,7 +218,10 @@ class DelayableGraph(Graph):
         :func:`odoo.addons.queue_job.tests.common.trap_jobs`.
         """
         envs = {vertex.recordset.env for vertex in vertices}
-        return any(must_run_without_delay(env) for env in envs)
+        for env in envs:
+            if must_run_without_delay(env):
+                return True
+        return False
 
     @staticmethod
     def _ensure_same_graph_uuid(jobs):

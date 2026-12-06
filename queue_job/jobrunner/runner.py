@@ -24,15 +24,14 @@ import os
 import selectors
 import threading
 import time
-from contextlib import closing, contextmanager, suppress
+from contextlib import closing, contextmanager
 
 import psycopg2
 import requests
 from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
 
 import odoo
-import odoo.modules.db
-import odoo.sql_db
+from odoo.modules.db import list_dbs
 from odoo.tools import config
 
 from . import queue_job_config
@@ -135,11 +134,14 @@ class Database:
             raise
 
     def close(self):
+        # pylint: disable=except-pass
         # if close fail for any reason, it's either because it's already closed
         # and we don't care, or for any reason but anyway it will be closed on
         # del
-        with suppress(psycopg2.Error, AttributeError):
+        try:
             self.conn.close()
+        except Exception:  # noqa: BLE001, S110
+            pass
         self.conn = None
 
     def _acquire_master_lock(self):
@@ -334,6 +336,7 @@ class QueueJobRunner:
         self.channel_manager.simple_configure(channel_config_string)
         self.db_by_name = {}
         self._stop = False
+        self._stop_event = threading.Event()
         self._stop_pipe = os.pipe()
 
     def __del__(self):
@@ -368,19 +371,20 @@ class QueueJobRunner:
         password = os.environ.get(
             "ODOO_QUEUE_JOB_HTTP_AUTH_PASSWORD"
         ) or queue_job_config.get("http_auth_password")
-        return cls(
+        runner = cls(
             scheme=scheme or "http",
             host=host or "localhost",
             port=port or 8069,
             user=user,
             password=password,
         )
+        return runner
 
     def get_db_names(self):
         db_names = config["db_name"]
         if db_names:
             return db_names
-        return odoo.modules.db.list_dbs(force=True)
+        return list_dbs(force=True)
 
     def close_databases(self, remove_jobs=True):
         for db_name, db in self.db_by_name.items():
@@ -472,20 +476,30 @@ class QueueJobRunner:
         # if timeout remains a large negative number, it is most
         # probably a bug
         _logger.debug("select() timeout: %.2f sec", timeout)
-        if timeout > 0 and conns and not self._stop:
-            with select() as sel:
-                for conn in conns:
-                    sel.register(conn, selectors.EVENT_READ)
-                events = sel.select(timeout=timeout)
-                for key, _mask in events:
-                    if key.fileobj == self._stop_pipe[0]:
-                        # stop-pipe is not a conn so doesn't need poll()
-                        continue
-                    key.fileobj.poll()
+        if timeout > 0:  # noqa: SIM102
+            if conns and not self._stop:
+                with select() as sel:
+                    for conn in conns:
+                        sel.register(conn, selectors.EVENT_READ)
+                    events = sel.select(timeout=timeout)
+                    for key, _mask in events:
+                        if key.fileobj == self._stop_pipe[0]:
+                            # stop-pipe is not a conn so doesn't need poll()
+                            continue
+                        key.fileobj.poll()
+
+    def sleep(self, seconds):
+        """Wait for ``seconds``, or less if :meth:`stop` is called meanwhile.
+
+        A plain ``time.sleep`` would hold the thread, and so the server
+        shutdown that joins it, for up to the whole delay.
+        """
+        self._stop_event.wait(seconds)
 
     def stop(self):
         _logger.info("graceful stop requested")
         self._stop = True
+        self._stop_event.set()
         # wakeup the select() in wait_notification
         os.write(self._stop_pipe[1], b".")
 
@@ -517,12 +531,12 @@ class QueueJobRunner:
                     ERROR_RECOVERY_DELAY,
                 )
                 self.close_databases()
-                time.sleep(ERROR_RECOVERY_DELAY)
+                self.sleep(ERROR_RECOVERY_DELAY)
             except Exception:
                 _logger.exception(
                     "exception: sleeping %ds and retrying", ERROR_RECOVERY_DELAY
                 )
                 self.close_databases()
-                time.sleep(ERROR_RECOVERY_DELAY)
+                self.sleep(ERROR_RECOVERY_DELAY)
         self.close_databases(remove_jobs=False)
         _logger.info("stopped")

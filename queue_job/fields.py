@@ -2,7 +2,6 @@
 # license lgpl-3.0 or later (http://www.gnu.org/licenses/lgpl.html)
 
 import json
-import typing
 from datetime import date, datetime
 
 import dateutil
@@ -31,7 +30,7 @@ class JobSerialized(fields.Json):
     _base_type = None
 
     # these are the default values when we convert an empty value
-    _default_json_mapping: typing.ClassVar[dict] = {
+    _default_json_mapping = {
         dict: "{}",
         list: "[]",
         tuple: "[]",
@@ -43,8 +42,8 @@ class JobSerialized(fields.Json):
     def __init__(self, string=SENTINEL, base_type=SENTINEL, **kwargs):
         super().__init__(string=string, _base_type=base_type, **kwargs)
 
-    def _setup_attrs__(self, model, name):  # pylint: disable=missing-return
-        super()._setup_attrs__(model, name)
+    def _setup_attrs__(self, model_class, name):  # pylint: disable=missing-return
+        super()._setup_attrs__(model_class, name)
         if self._base_type not in self._default_json_mapping:
             msg = f"{self._base_type} is not a supported base type"
             raise ValueError(msg)
@@ -63,7 +62,8 @@ class JobSerialized(fields.Json):
         # cache format: json.dumps(value) or None
         if isinstance(value, self._base_type):
             return json.dumps(value, cls=JobEncoder)
-        return value or None
+        else:
+            return value or None
 
     def convert_to_record(self, value, record):
         default = self._base_type_default_json(record.env)
@@ -94,16 +94,16 @@ class JobEncoder(json.JSONEncoder):
                 "su": obj.env.su,
                 "context": self._get_record_context(obj),
             }
-        if isinstance(obj, datetime):
+        elif isinstance(obj, datetime):
             return {"_type": "datetime_isoformat", "value": obj.isoformat()}
-        if isinstance(obj, date):
+        elif isinstance(obj, date):
             return {"_type": "date_isoformat", "value": obj.isoformat()}
-        if isinstance(obj, lxml.etree._Element):
+        elif isinstance(obj, lxml.etree._Element):
             return {
                 "_type": "etree_element",
                 "value": lxml.etree.tostring(obj, encoding=str),
             }
-        if isinstance(obj, lazy):
+        elif isinstance(obj, lazy):
             return obj._value
         return json.JSONEncoder.default(self, obj)
 
@@ -126,10 +126,10 @@ class JobDecoder(json.JSONDecoder):
             if obj.get("context"):
                 model = model.with_context(**obj.get("context"))
             return model.browse(obj["ids"])
-        if type_ == "datetime_isoformat":
+        elif type_ == "datetime_isoformat":
             return dateutil.parser.parse(obj["value"])
-        if type_ == "date_isoformat":
+        elif type_ == "date_isoformat":
             return dateutil.parser.parse(obj["value"]).date()
-        if type_ == "etree_element":
+        elif type_ == "etree_element":
             return lxml.etree.fromstring(obj["value"])
         return obj

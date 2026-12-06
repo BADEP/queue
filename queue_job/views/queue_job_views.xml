@@ -44,7 +44,7 @@
                             name="open_graph_jobs"
                             type="object"
                             class="oe_stat_button"
-                            icon="fa-sitemap"
+                            icon="account_tree"
                             invisible="graph_uuid == False"
                         >
                             <field
@@ -160,7 +160,7 @@
                     string="Remaining days to execute"
                     optional="hide"
                 />
-                <!-- pylint : oca-disable=duplicate-xml-fields -->
+                <!-- pylint: disable=duplicate-xml-fields -->
                 <field name="date_done" optional="show" />
                 <field name="exec_time" optional="show" />
                 <field name="priority" optional="hide" />

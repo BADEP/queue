@@ -1,10 +1,10 @@
-import odoo.tools
+import odoo
 
 from .runner import QueueJobRunner
 
 
 def main():
-    odoo.tools.config.parse_config(setup_logging=True)
+    odoo.tools.config.parse_config()
     runner = QueueJobRunner.from_environ_or_config()
     runner.run()
 
